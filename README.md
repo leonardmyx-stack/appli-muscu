@@ -1,5 +1,7 @@
 # Appli muscu
 
+En ligne : https://appli-muscu.vercel.app
+
 PWA perso de coaching muscu, pensée pour l'iPhone (à ajouter à l'écran d'accueil). Fonctionne hors ligne, sans compte ni serveur.
 
 - React, TypeScript, Vite, IndexedDB (Dexie), vite-plugin-pwa.
