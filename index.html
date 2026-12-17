@@ -18,13 +18,13 @@
     font-family: -apple-system, system-ui, sans-serif; -webkit-user-select:none; user-select:none; }
   body { display:flex; flex-direction:column; padding: calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 12px); gap:14px; }
   h1 { font-size:15px; font-weight:600; color:var(--mut); margin:0; text-align:center; }
-  #ring { position:relative; width:min(78vw, 340px); aspect-ratio:1; margin:0 auto; }
+  #ring { position:relative; width:min(62vw, 270px); aspect-ratio:1; margin:0 auto; }
   #ring svg { width:100%; height:100%; transform:rotate(-90deg); }
   #ring circle { fill:none; stroke-width:10; }
   #track { stroke:#232831; }
   #prog { stroke:var(--acc); stroke-linecap:round; transition: stroke-dashoffset .25s linear; }
   #time { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
-  #digits { font-size: clamp(64px, 22vw, 104px); font-weight:700; font-variant-numeric: tabular-nums; letter-spacing:-2px; }
+  #digits { font-size: clamp(56px, 18vw, 84px); font-weight:700; font-variant-numeric: tabular-nums; letter-spacing:-2px; }
   #state { font-size:16px; color:var(--mut); margin-top:4px; }
   .row { display:flex; gap:10px; }
   button { flex:1; border:0; border-radius:18px; background:var(--card); color:var(--fg);
@@ -33,7 +33,9 @@
   #go { background:var(--acc); color:#06210f; font-size:26px; min-height:86px; }
   #go.running { background:#2a3140; color:var(--fg); }
   .presets button { font-size:17px; min-height:52px; }
-  .presets button.sel { outline:2px solid var(--acc); }
+  .presets button.sel, .sounds button.sel { outline:2px solid var(--acc); }
+  .sounds button { font-size:15px; min-height:48px; }
+  #go.paused { background:var(--warn); color:#2a1a00; }
   #diag { background:var(--card); border-radius:14px; padding:10px 12px; font-size:13px; line-height:1.55; color:var(--mut); }
   #diag b { color:var(--fg); font-weight:600; }
   .ok { color:var(--acc); } .ko { color:var(--warn); }
@@ -57,17 +59,17 @@
     <div id="time"><div id="digits">1:30</div><div id="state">Prêt</div></div>
   </div>
 
-  <div class="row presets" id="presets"></div>
-
+  <button id="go">Démarrer le repos</button>
   <div class="row">
     <button id="minus">−15 s</button>
     <button id="plus">+15 s</button>
-    <button id="skip">Passer</button>
+    <button id="skip">Arrêter</button>
   </div>
-  <button id="go">Démarrer le repos</button>
 
-  <label class="opt"><input type="checkbox" id="optSched" checked> Bip programmé à l'avance (test écran verrouillé)</label>
-  <button id="test" style="min-height:48px;font-size:16px">Tester le son maintenant</button>
+  <div class="row presets" id="presets"></div>
+
+  <div class="row sounds" id="sounds"></div>
+  <label class="opt"><input type="checkbox" id="optSched" checked> Son programmé à l'avance (test écran verrouillé)</label>
 
   <div id="diag"></div>
 
@@ -82,7 +84,7 @@
   $('prog').style.strokeDasharray = R;
 
   // État persistant : on stocke l'heure de fin, jamais un compteur.
-  let st = load() || { duration: 90, endAt: null, total: 90, done: false };
+  let st = Object.assign({ duration: 90, endAt: null, pausedLeft: null, total: 90, done: false, sound: 'carillon' }, load() || {});
   function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }
   function save() { localStorage.setItem(KEY, JSON.stringify(st)); }
 
@@ -104,22 +106,24 @@
     renderDiag();
   }
 
-  // Trois bips montants, à l'instant audio t0
-  function beepAt(t0) {
-    const nodes = [];
-    [[0, 880], [0.28, 988], [0.56, 1319], [0.9, 1319]].forEach(([dt, f], i) => {
+  // Sons doux : notes sinusoïdales qui s'éteignent lentement
+  function note(t, f, dur, vol, nodes) {
+    [[1, 1], [2, 0.25], [3, 0.08]].forEach(([h, a]) => {
       const o = ctx.createOscillator(), g = ctx.createGain();
-      o.type = 'square'; o.frequency.value = f;
-      const s = t0 + dt, d = i === 3 ? 0.5 : 0.18;
-      g.gain.setValueAtTime(0.0001, s);
-      g.gain.exponentialRampToValueAtTime(0.5, s + 0.01);
-      g.gain.setValueAtTime(0.5, s + d - 0.03);
-      g.gain.exponentialRampToValueAtTime(0.0001, s + d);
-      o.connect(g).connect(ctx.destination); o.start(s); o.stop(s + d + 0.02);
+      o.type = 'sine'; o.frequency.value = f * h;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol * a, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur / h);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + 0.05);
       nodes.push(o);
     });
-    return nodes;
   }
+  const SOUNDS = {
+    carillon: { label: 'Carillon', play: (t, n) => { note(t, 659, 1.4, 0.35, n); note(t + 0.35, 880, 1.8, 0.35, n); } },
+    gong:     { label: 'Gong',     play: (t, n) => { note(t, 196, 3, 0.45, n); note(t, 294, 2.5, 0.15, n); } },
+    goutte:   { label: 'Goutte',   play: (t, n) => { note(t, 1047, 0.35, 0.25, n); note(t + 0.25, 1319, 0.5, 0.25, n); } },
+  };
+  function beepAt(t0) { const n = []; (SOUNDS[st.sound] || SOUNDS.carillon).play(t0, n); return n; }
   function cancelScheduled() { scheduled.forEach(o => { try { o.stop(); } catch {} }); scheduled = []; }
   function scheduleBeep() {
     cancelScheduled();
@@ -141,21 +145,28 @@
   }
 
   // ---------- Chrono ----------
-  function remaining() { return st.endAt ? Math.max(0, st.endAt - Date.now()) : st.duration * 1000; }
+  function remaining() {
+    if (st.endAt) return Math.max(0, st.endAt - Date.now());
+    if (st.pausedLeft != null) return st.pausedLeft;
+    return st.duration * 1000;
+  }
   function fmt(ms) { const s = Math.ceil(ms / 1000); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
 
   function start() {
     ensureAudio(); wake();
-    st.total = st.duration; st.endAt = Date.now() + st.duration * 1000; st.done = false;
+    st.total = st.duration; st.endAt = Date.now() + st.duration * 1000; st.pausedLeft = null; st.done = false;
     save(); scheduleBeep(); render();
   }
   function adjust(sec) {
+    if (st.pausedLeft != null) { st.pausedLeft = Math.max(1000, st.pausedLeft + sec * 1000); st.total = Math.max(st.total + sec, 15); save(); render(); return; }
     if (!st.endAt) { st.duration = Math.max(15, st.duration + sec); save(); render(); return; }
     st.endAt = Math.max(Date.now() + 1000, st.endAt + sec * 1000);
     st.total = Math.max(st.total + sec, 15);
     save(); scheduleBeep(); render();
   }
-  function stop() { st.endAt = null; st.done = false; cancelScheduled(); save(); render(); }
+  function stop() { st.endAt = null; st.pausedLeft = null; st.done = false; cancelScheduled(); save(); render(); }
+  function pause() { st.pausedLeft = remaining(); st.endAt = null; cancelScheduled(); save(); render(); }
+  function resume() { ensureAudio(); wake(); st.endAt = Date.now() + st.pausedLeft; st.pausedLeft = null; save(); scheduleBeep(); render(); }
 
   function finish(late) {
     st.endAt = null; st.done = true; save();
@@ -173,11 +184,16 @@
   function render() {
     const ms = remaining();
     $('digits').textContent = fmt(ms);
-    const frac = st.endAt ? ms / (st.total * 1000) : 1;
+    const paused = st.pausedLeft != null;
+    const frac = (st.endAt || paused) ? ms / (st.total * 1000) : 1;
     $('prog').style.strokeDashoffset = R * (1 - frac);
-    $('state').textContent = st.endAt ? 'Repos en cours' : (st.done ? 'Terminé' : 'Prêt');
-    $('go').textContent = st.endAt ? 'Arrêter' : 'Démarrer le repos';
+    $('state').textContent = st.endAt ? 'Repos en cours' : paused ? 'En pause' : (st.done ? 'Terminé' : 'Prêt');
+    $('go').textContent = st.endAt ? 'Pause' : paused ? 'Reprendre' : 'Démarrer le repos';
     $('go').classList.toggle('running', !!st.endAt);
+    $('go').classList.toggle('paused', paused);
+    $('skip').disabled = !(st.endAt || paused);
+    $('skip').style.opacity = (st.endAt || paused) ? 1 : 0.4;
+    document.querySelectorAll('#sounds button').forEach(b => b.classList.toggle('sel', b.dataset.k === st.sound));
     document.querySelectorAll('#presets button').forEach(b => b.classList.toggle('sel', +b.dataset.s === st.duration));
   }
 
@@ -209,14 +225,19 @@
   PRESETS.forEach(s => {
     const b = document.createElement('button');
     b.dataset.s = s; b.textContent = s % 60 ? fmt(s * 1000) : (s / 60) + ' min';
-    b.onclick = () => { if (st.endAt) return; st.duration = s; save(); render(); };
+    b.onclick = () => { if (st.endAt || st.pausedLeft != null) return; st.duration = s; save(); render(); };
     $('presets').appendChild(b);
   });
-  $('go').onclick = () => st.endAt ? stop() : start();
+  Object.entries(SOUNDS).forEach(([k, v]) => {
+    const b = document.createElement('button');
+    b.dataset.k = k; b.textContent = '♪ ' + v.label;
+    b.onclick = () => { st.sound = k; save(); ensureAudio(); beepAt(ctx.currentTime + 0.05); if (st.endAt) scheduleBeep(); render(); };
+    $('sounds').appendChild(b);
+  });
+  $('go').onclick = () => st.endAt ? pause() : (st.pausedLeft != null ? resume() : start());
   $('plus').onclick = () => adjust(15);
   $('minus').onclick = () => adjust(-15);
-  $('skip').onclick = () => { if (st.endAt) { cancelScheduled(); st.endAt = null; st.done = true; save(); render(); } };
-  $('test').onclick = () => { ensureAudio(); beepAt(ctx.currentTime + 0.05); };
+  $('skip').onclick = () => stop();
   $('optSched').onchange = () => scheduleBeep();
   $('flash').onclick = () => $('flash').classList.remove('on');
 
